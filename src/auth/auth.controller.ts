@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Logger,
   NotFoundException,
   Param,
   Post,
@@ -14,22 +15,42 @@ import { AuthGuard } from '@nestjs/passport';
 import { OtpService } from 'src/otp/otp.service';
 import { UsersService } from 'src/users/users.service';
 import { User } from 'src/users/user.schema';
+import { AccessLogsService } from 'src/access-logs/access-logs.service';
+import { clientIp } from 'src/access-logs/client-ip.util';
 
 @Controller('auth')
 export class AuthController {
+  private readonly logger = new Logger(AuthController.name);
+
   constructor(
     private authService: AuthService,
     private otpService: OtpService,
     private userService: UsersService,
+    private accessLogs: AccessLogsService,
   ) {}
 
   @Post('login')
-  async loginUser(@Body() loginDto: { username: string; password: string }) {
+  async loginUser(
+    @Body() loginDto: { username: string; password: string },
+    @Request() req,
+  ) {
     const user = await this.authService.validateUser(
       loginDto.username,
       loginDto.password,
     );
-    return this.authService.loginUser(user);
+    const session = await this.authService.loginUser(user);
+
+    // Login history. A problem here must never stop someone from logging in.
+    try {
+      const accessLogId = await this.accessLogs.record(user, {
+        ip: clientIp(req),
+        userAgent: req.headers?.['user-agent'],
+      });
+      return { ...session, accessLogId };
+    } catch (err) {
+      this.logger.error(`could not record the login: ${err}`);
+      return session;
+    }
   }
 
 

@@ -21,6 +21,7 @@ import { Role } from 'src/auth/roles.enum';
 import { JwtAuthGuard } from 'src/auth/guards/jwt.guard';
 import { AuthGuard } from '@nestjs/passport';
 import { EmailService } from 'src/email/email.service';
+import { assertMayManageUser } from './user-access';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('users')
@@ -31,8 +32,9 @@ export class UsersController {
   ) {}
 
   @Post()
-  // @Roles(Role.Admin)
+  @Roles(Role.Admin, Role.SuperAdmin)
   async create(@Body() createUserDto: User, @Req() req: Request) {
+    assertMayManageUser(req.user, null, createUserDto as any);
     return this.usersService.create(createUserDto, req);
   }
 
@@ -69,12 +71,22 @@ export class UsersController {
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() updateUserDto: User) {
+  @Roles(Role.Admin, Role.SuperAdmin)
+  async update(
+    @Param('id') id: string,
+    @Body() updateUserDto: User,
+    @Req() req: Request,
+  ) {
+    const target = await this.usersService.findAccessInfo(id);
+    assertMayManageUser(req.user, target, updateUserDto as any);
     return this.usersService.update(id, updateUserDto);
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string) {
+  @Roles(Role.Admin, Role.SuperAdmin)
+  async remove(@Param('id') id: string, @Req() req: Request) {
+    const target = await this.usersService.findAccessInfo(id);
+    assertMayManageUser(req.user, target);
     return this.usersService.remove(id);
   }
 }

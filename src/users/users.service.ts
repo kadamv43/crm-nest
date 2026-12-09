@@ -161,6 +161,17 @@ export class UsersService {
     return user;
   }
 
+  /** Role and company of an existing user, to decide who may change them. */
+  async findAccessInfo(id: string) {
+    const user = Types.ObjectId.isValid(id)
+      ? await this.userModel.findById(id).select('role branch').lean()
+      : null;
+    if (!user) {
+      throw new NotFoundException(`User with ID ${id} not found`);
+    }
+    return user;
+  }
+
   async update(id: string, updateUserDto: User): Promise<User> {
     const updatedUser = await this.userModel
       .findByIdAndUpdate(id, updateUserDto, { new: true })

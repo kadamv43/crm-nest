@@ -13,6 +13,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 import { HttpModule } from '@nestjs/axios';
 import { OtpModule } from 'src/otp/otp.module';
 import { AttendanceModule } from 'src/attendance/attendance.module';
+import { AccessLogsModule } from 'src/access-logs/access-logs.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { AttendanceModule } from 'src/attendance/attendance.module';
     OtpModule,
     HttpModule,
     AttendanceModule,
+    AccessLogsModule,
   ],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy, PatientGuard],

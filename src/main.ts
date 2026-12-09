@@ -28,6 +28,10 @@ async function bootstrap() {
     httpsOptions ? { httpsOptions } : {}
   );
 
+  // Login history needs the visitor's real IP address. Only a web server on
+  // this same machine is believed when it passes one on.
+  app.set('trust proxy', 'loopback');
+
   app.setBaseViewsDir(join(__dirname, '..', 'templates'));
   app.setViewEngine('hbs');
 
