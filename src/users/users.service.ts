@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -159,6 +160,23 @@ export class UsersService {
       .populate('branch')
       .exec();
     return user;
+  }
+
+  /** Remembers the light / dark look a person chose. */
+  async setThemeMode(userId: string, mode: unknown) {
+    if (mode !== 'light' && mode !== 'dark') {
+      throw new BadRequestException('mode must be "light" or "dark"');
+    }
+    const saved = Types.ObjectId.isValid(userId)
+      ? await this.userModel
+          .findByIdAndUpdate(userId, { theme_mode: mode })
+          .select('_id')
+          .lean()
+      : null;
+    if (!saved) {
+      throw new NotFoundException('User not found');
+    }
+    return { themeMode: mode };
   }
 
   /** Role and company of an existing user, to decide who may change them. */

@@ -72,3 +72,28 @@ AccessLogSchema.index(
   { expireAfterSeconds: ACCESS_LOG_KEEP_DAYS * 24 * 60 * 60 },
 );
 AccessLogSchema.index({ branch: 1, login_at: -1 });
+
+/**
+ * One row only: the superadmin's on/off switch for login tracking. No row
+ * means "on", so nothing changes until a superadmin turns it off.
+ */
+@Schema({ collection: 'access_log_settings' })
+export class AccessLogSetting {
+  @Prop({ required: true, unique: true, default: 'login-tracking' })
+  key: string;
+
+  @Prop({ required: true, default: true })
+  enabled: boolean;
+
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', default: null })
+  changed_by: any;
+
+  @Prop({ default: '' })
+  changed_by_name: string;
+
+  @Prop({ type: Date, default: null })
+  changed_at: Date | null;
+}
+
+export const AccessLogSettingSchema =
+  SchemaFactory.createForClass(AccessLogSetting);

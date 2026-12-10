@@ -103,6 +103,7 @@ export class CampaignsController {
       leads: readSheetRows(file),
       move_statuses: body?.move_statuses,
       lead_type: body?.lead_type,
+      only_logged_in: body?.only_logged_in,
     });
   }
 

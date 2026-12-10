@@ -311,7 +311,7 @@ describeDb('/campaigns', () => {
       const other = await makeStaff(1, B, 'other', false);
       const res = await call('adminA', 'post', '/campaigns', { name: 'Mixed', staff: [String(staff[0]._id), String(other[0]._id)], count: 4 });
       expect(res.status).toBe(400);
-    });
+  });
   });
 
   describe('rotating', () => {
@@ -357,6 +357,48 @@ describeDb('/campaigns', () => {
       // an 11th round does not exist
       const extra = await next(cid);
       expect(extra.status).toBe(409);
+    });
+
+    describe('only logged in flag', () => {
+      it('on, everyone logged in today: starts and leads go to them', async () => {
+        await fillPool(6);
+        const res = await call('adminA', 'post', '/campaigns', { name: 'Here', staff: staff.slice(0, 3).map((u) => String(u._id)), count: 6, only_logged_in: true });
+        expect(res.status).toBe(201);
+        expect(await m.UserLead.countDocuments({ campaign: res.body._id })).toBe(6);
+      });
+
+      it('on, someone chosen is not logged in: refused and nothing is taken from the pool', async () => {
+        await fillPool(6);
+        const away = await makeStaff(1, A, 'away', false);
+        const before = await m.UserLead.countDocuments({});
+        const res = await call('adminA', 'post', '/campaigns', { name: 'Mixed2', staff: [String(staff[0]._id), String(away[0]._id)], count: 6, only_logged_in: true });
+        expect(res.status).toBe(400);
+        expect(res.body.message).toContain('logged in today');
+        expect(await m.UserLead.countDocuments({})).toBe(before);
+        expect(await m.Campaign.countDocuments({ name: 'Mixed2' })).toBe(0);
+      });
+
+      it('the word "true" (as sent with an Excel file) counts too', async () => {
+        await fillPool(4);
+        const away = await makeStaff(1, A, 'away', false);
+        const res = await call('adminA', 'post', '/campaigns', { name: 'Str', staff: [String(staff[0]._id), String(away[0]._id)], count: 4, only_logged_in: 'true' });
+        expect(res.status).toBe(400);
+      });
+
+      it.each([false, undefined, 'false', 0])('%p: not applied, anyone can be chosen', async (flag) => {
+        await fillPool(4);
+        const away = await makeStaff(1, A, 'away', false);
+        const res = await call('adminA', 'post', '/campaigns', { name: 'Free' + String(flag), staff: [String(staff[0]._id), String(away[0]._id)], count: 4, only_logged_in: flag });
+        expect(res.status).toBe(201);
+      });
+
+      it('on, someone who logged in only yesterday is refused', async () => {
+        await fillPool(4);
+        const old = await makeStaff(1, A, 'old', false);
+        await m.Attendance.create({ user: old[0]._id, branch: A, date: '2000-01-01', first_login_at: new Date(), last_login_at: new Date(), login_count: 1 });
+        const res = await call('adminA', 'post', '/campaigns', { name: 'Old', staff: [String(staff[0]._id), String(old[0]._id)], count: 4, only_logged_in: true });
+        expect(res.status).toBe(400);
+      });
     });
 
     it('moves exactly one step along: staff 1\'s leads go to staff 2', async () => {

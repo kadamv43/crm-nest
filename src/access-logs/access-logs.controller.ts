@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Patch,
   Param,
   Post,
   Query,
@@ -26,6 +27,23 @@ export class AccessLogsController {
   @Roles(Role.SuperAdmin)
   list(@Query() query: AccessLogQuery) {
     return this.service.list(query);
+  }
+
+  // The on / off switch for login tracking. Superadmin only.
+  @Get('settings')
+  @Roles(Role.SuperAdmin)
+  getSettings() {
+    return this.service.getSettings();
+  }
+
+  @Patch('settings')
+  @Roles(Role.SuperAdmin)
+  async setSettings(@Req() req: Request, @Body() body: any) {
+    const me: any = req.user;
+    return this.service.setEnabled(body?.enabled, {
+      userId: me?.userId,
+      username: me?.username,
+    });
   }
 
   // Anyone logged in may add the location to their own, just-made login.

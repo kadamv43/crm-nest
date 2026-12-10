@@ -46,10 +46,10 @@ export class AuthController {
         ip: clientIp(req),
         userAgent: req.headers?.['user-agent'],
       });
-      return { ...session, accessLogId };
+      return { ...session, accessLogId, themeMode: user.theme_mode ?? null };
     } catch (err) {
       this.logger.error(`could not record the login: ${err}`);
-      return session;
+      return { ...session, themeMode: user.theme_mode ?? null };
     }
   }
 

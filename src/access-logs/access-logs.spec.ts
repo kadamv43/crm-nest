@@ -258,4 +258,85 @@ describeDb('login history (real login, real tokens)', () => {
       expect((await list('root', '?q=ancient&from=2000-01-01')).body.total).toBe(0);
     });
   });
+
+  describe('tracking switch (superadmin turns login tracking on or off)', () => {
+    const settings = (who: string | null) => {
+      const r = request(server).get('/access-logs/settings');
+      return who ? r.set('authorization', 'Bearer ' + tokens[who]) : r;
+    };
+    const turn = (who: string | null, body: any) => {
+      const r = request(server).patch('/access-logs/settings');
+      if (who) r.set('authorization', 'Bearer ' + tokens[who]);
+      return r.send(body);
+    };
+    const count = (username: string) => logs.countDocuments({ username });
+
+    it('is on when nobody has ever touched it', async () => {
+      await logs.db.collection('access_log_settings').deleteMany({});
+      expect((await settings('root').expect(200)).body.enabled).toBe(true);
+      expect(await service.isEnabled()).toBe(true);
+    });
+
+    it.each(['boss', 'lead', 'staff', 'other'])('%s cannot read or change it', async (who) => {
+      await settings(who).expect(403);
+      await turn(who, { enabled: false }).expect(403);
+      expect(await service.isEnabled()).toBe(true);
+    });
+
+    it('needs a login', async () => {
+      await settings(null).expect(401);
+      await turn(null, { enabled: false }).expect(401);
+    });
+
+    it.each([undefined, null, 'false', 0, 1, {}, []])('refuses %p (must be true or false)', async (bad) => {
+      await turn('root', { enabled: bad }).expect(400);
+      expect(await service.isEnabled()).toBe(true);
+    });
+
+    it('off: logins still work but nothing is recorded', async () => {
+      const res = await turn('root', { enabled: false }).expect(200);
+      expect(res.body).toMatchObject({ enabled: false, changed_by_name: 'root' });
+      expect(res.body.changed_at).toBeTruthy();
+      const before = await count('staff');
+      const total = await logs.countDocuments({});
+      const loginRes = await login('staff').expect(201);
+      expect(loginRes.body.accessToken).toBeTruthy();
+      expect(loginRes.body.accessLogId ?? null).toBeNull();
+      expect(await count('staff')).toBe(before);
+      expect(await logs.countDocuments({})).toBe(total);
+    });
+
+    it('off: a login made earlier can no longer get a location', async () => {
+      const fresh = await logs.create({ user: new Types.ObjectId(ids['staff']), username: 'staff', login_at: new Date() });
+      await where('staff', String(fresh._id), here).expect(404);
+      expect((await logs.findById(fresh._id).lean<any>()).location_status).toBe('pending');
+    });
+
+    it('off: the list of old records is still readable by the superadmin', async () => {
+      expect((await list('root').expect(200)).body.total).toBeGreaterThan(0);
+    });
+
+    it('off: a wrong password still fails the same way', async () => {
+      await login('staff', 'wrong').expect(401);
+    });
+
+    it('on again: recording and locations work again', async () => {
+      const res = await turn('root', { enabled: true }).expect(200);
+      expect(res.body.enabled).toBe(true);
+      const before = await count('lead');
+      const loginRes = await login('lead').expect(201);
+      expect(loginRes.body.accessLogId).toBeTruthy();
+      expect(await count('lead')).toBe(before + 1);
+      tokens.lead = loginRes.body.accessToken;
+      await where('lead', loginRes.body.accessLogId, here).expect(201);
+    });
+
+    it('stays off after it was saved (one row, not many)', async () => {
+      await turn('root', { enabled: false }).expect(200);
+      await turn('root', { enabled: false }).expect(200);
+      expect(await logs.db.collection('access_log_settings').countDocuments({})).toBe(1);
+      expect(await service.isEnabled()).toBe(false);
+      await turn('root', { enabled: true }).expect(200);
+    });
+  });
 });

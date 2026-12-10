@@ -43,6 +43,7 @@ export interface CreateCampaignInput {
   count?: any;
   move_statuses?: any;
   lead_type?: any;
+  only_logged_in?: any;
 }
 
 export type LeadType = 'NORMAL' | 'HOT';
@@ -97,6 +98,23 @@ export class CampaignsService implements OnModuleInit {
       name: `${u.first_name ?? ''} ${u.last_name ?? ''}`.trim(),
       present: here.has(String(u._id)),
     }));
+  }
+
+  /**
+   * With the "only logged in" flag on, leads may go only to staff who logged
+   * in today. The screen already offers just those people; this makes the
+   * server hold to it too.
+   */
+  private async requireLoggedIn(branch: string, staff: string[], flag: any) {
+    if (flag !== true && flag !== 'true') return;
+    const present = new Set(
+      await this.attendance.loggedInUserIds(attendanceDate(), branch),
+    );
+    if (staff.some((id) => !present.has(id))) {
+      throw new BadRequestException(
+        'Only staff who logged in today can be chosen. Take out the others or switch the option off',
+      );
+    }
   }
 
   private cleanName(name: any): string {
@@ -299,6 +317,7 @@ export class CampaignsService implements OnModuleInit {
   async create(ctx: CampaignContext, input: CreateCampaignInput) {
     const name = this.cleanName(input?.name);
     const staff = await this.cleanStaff(ctx.branch, input?.staff);
+    await this.requireLoggedIn(ctx.branch, staff, input?.only_logged_in);
     const leadType = this.cleanLeadType(input?.lead_type);
 
     let campaign: any;

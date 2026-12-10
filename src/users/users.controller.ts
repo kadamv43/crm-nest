@@ -70,6 +70,13 @@ export class UsersController {
     return this.usersService.findOne(id);
   }
 
+  // Anyone logged in may save their own look. Declared before ':id' so that
+  // "theme" is not taken for a user id.
+  @Patch('theme')
+  setTheme(@Body() body: { mode?: unknown }, @Req() req: Request) {
+    return this.usersService.setThemeMode(req.user['userId'], body?.mode);
+  }
+
   @Patch(':id')
   @Roles(Role.Admin, Role.SuperAdmin)
   async update(

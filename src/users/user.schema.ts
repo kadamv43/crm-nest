@@ -57,6 +57,10 @@ export class User {
   @Prop({ type: String, enum: Role, default: Role.Employee })
   role: Role;
 
+  // the light / dark look this person last chose; empty until they choose
+  @Prop({ type: String, enum: ['light', 'dark'], default: null })
+  theme_mode: string | null;
+
   @Prop({ default: Date.now })
   created_at: Date;
 
