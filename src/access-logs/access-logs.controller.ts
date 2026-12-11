@@ -14,6 +14,7 @@ import { JwtAuthGuard } from 'src/auth/guards/jwt.guard';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { Roles } from 'src/auth/roles.decorator';
 import { Role } from 'src/auth/roles.enum';
+import { scopedBranch } from 'src/common/request-context';
 import { AccessLogQuery, AccessLogsService } from './access-logs.service';
 
 // Not named "login-...": the web app sends no token to URLs containing /login.
@@ -22,11 +23,17 @@ import { AccessLogQuery, AccessLogsService } from './access-logs.service';
 export class AccessLogsController {
   constructor(private readonly service: AccessLogsService) {}
 
-  // The login history of every company. Superadmin only.
+  // The login history. Superadmin sees every company (or the one asked for).
+  // An admin sees only their own company, whatever ?branch= says, and never
+  // the superadmin's own logins.
   @Get()
-  @Roles(Role.SuperAdmin)
-  list(@Query() query: AccessLogQuery) {
-    return this.service.list(query);
+  @Roles(Role.Admin, Role.SuperAdmin)
+  list(@Req() req: Request, @Query() query: AccessLogQuery) {
+    const isSuper = (req.user as any)?.role === Role.SuperAdmin;
+    return this.service.list(
+      { ...query, branch: scopedBranch(req, query.branch) },
+      { hideRoles: isSuper ? [] : [Role.SuperAdmin] },
+    );
   }
 
   // The on / off switch for login tracking. Superadmin only.

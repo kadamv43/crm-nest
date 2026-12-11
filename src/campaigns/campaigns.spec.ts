@@ -233,7 +233,6 @@ describeDb('/campaigns', () => {
         ['not an id', { name: 'n', staff: ['abc', ids(staff)[0]], count: 2 }],
         ['another company\'s staff', { name: 'n', staff: [ids(staff)[0], String(other[0]._id)], count: 2 }],
         ['a team lead', { name: 'n', staff: [ids(staff)[0], String(tl._id)], count: 2 }],
-        ['too many staff', { name: 'n', staff: [...ids(staff), ...ids(await makeStaff(45, A, 'z'))], count: 2 }],
         ['neither leads nor count', { name: 'n', staff: ids(staff, 2) }],
         ['both leads and count', { name: 'n', staff: ids(staff, 2), count: 2, lead_ids: ids(pool, 2) }],
         ['count zero', { name: 'n', staff: ids(staff, 2), count: 0 }],
@@ -304,6 +303,14 @@ describeDb('/campaigns', () => {
       const res = await call('adminA', 'get', '/campaigns/staff');
       expect(res.body).toHaveLength(staff.length + 2);
       expect(res.body.filter((s: any) => !s.present)).toHaveLength(2);
+    });
+
+    it('there is no limit on how many staff a campaign has', async () => {
+      const many = await makeStaff(240, A, 'many');
+      await fillPool(300);
+      const res = await call('adminA', 'post', '/campaigns', { name: 'Everyone', staff: ids(many), count: 300 });
+      expect(res.status).toBe(201);
+      expect(await m.UserLead.countDocuments({ campaign: res.body._id })).toBe(300);
     });
 
     it('still only staff of this company', async () => {
@@ -1107,7 +1114,6 @@ describeDb('/campaigns', () => {
         ['not an id', ['abc']],
         ['another company', [String(other[0]._id)]],
         ['a team lead', [String(tl._id)]],
-        ['too many', [...ids(staff), ...ids(await makeStaff(45, A, 'z'))]],
       ];
       for (const [label, value] of bad) {
         const res = await next(cid, { staff: value });
@@ -1312,14 +1318,14 @@ describeDb('/campaigns', () => {
       expect([...one.assign.entries()]).toEqual([...two.assign.entries()]);
     });
 
-    it('the biggest campaign (10,000 leads, 50 people) is planned in a moment', () => {
-      const staffIds = Array.from({ length: 50 }, (_, i) => 's' + i);
-      const leads = Array.from({ length: 10000 }, (_, i) => lead('l' + i, i % 50, [staffIds[i % 50]]));
+    it('the biggest campaign (10,000 leads, 200 people) is planned in a moment', () => {
+      const staffIds = Array.from({ length: 200 }, (_, i) => 's' + i);
+      const leads = Array.from({ length: 10000 }, (_, i) => lead('l' + i, i % 200, [staffIds[i % 200]]));
       const started = Date.now();
       const plan = planRound(leads, staffIds, 2);
       expect(Date.now() - started).toBeLessThan(3000);
       expect(plan.unplaced).toEqual([]);
-      expect(new Set(Object.values(counts(plan))).size).toBe(1); // 200 each
+      expect(new Set(Object.values(counts(plan))).size).toBe(1); // 50 each
       // and with a third of the people away
       const some = staffIds.filter((_, i) => i % 3 !== 0);
       const started2 = Date.now();

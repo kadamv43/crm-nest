@@ -26,7 +26,6 @@ import {
   holderIndex,
   planRound,
   MAX_CAMPAIGN_LEADS,
-  MAX_CAMPAIGN_STAFF,
 } from './rotation.util';
 
 export interface CampaignContext {
@@ -182,9 +181,6 @@ export class CampaignsService implements OnModuleInit {
           ? 'Choose at least one staff member for this round'
           : `Choose at least ${minimum} staff to rotate between`,
       );
-    }
-    if (ids.length > MAX_CAMPAIGN_STAFF) {
-      throw new BadRequestException(`At most ${MAX_CAMPAIGN_STAFF} staff per campaign`);
     }
     const found = await this.users.countDocuments({
       _id: { $in: ids.map(oid) },

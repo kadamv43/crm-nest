@@ -174,7 +174,7 @@ export class AccessLogsService {
   }
 
   /** Newest first. Dates are whole days in India time, both ends included. */
-  async list(query: AccessLogQuery) {
+  async list(query: AccessLogQuery, options: { hideRoles?: string[] } = {}) {
     const page = Math.max(0, Math.floor(Number(query.page)) || 0);
     const size = Math.min(
       100,
@@ -182,6 +182,9 @@ export class AccessLogsService {
     );
 
     const filter: any = {};
+    if (options.hideRoles?.length) {
+      filter.role = { $nin: options.hideRoles };
+    }
     if (query.branch) {
       if (!Types.ObjectId.isValid(query.branch)) {
         throw new BadRequestException('branch is not valid');

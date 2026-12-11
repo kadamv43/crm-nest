@@ -194,9 +194,46 @@ describeDb('login history (real login, real tokens)', () => {
       await request(server).get('/access-logs').set('authorization', 'Bearer ' + forged).expect(401);
     });
 
-    it.each(['boss', 'lead', 'staff', 'other'])('is refused to %s', async (who) => {
+    it.each(['lead', 'staff', 'other'])('is refused to %s', async (who) => {
       const res = await list(who).expect(403);
       expect(res.body.data).toBeUndefined();
+    });
+
+    describe('an admin sees only their own company', () => {
+      it('only company A, with IP and time, and never the superadmin\'s own logins', async () => {
+        const { body } = await list('boss', '?size=100').expect(200);
+        expect(body.total).toBeGreaterThan(0);
+        expect(new Set(body.data.map((r) => r.branch_name))).toEqual(new Set(['Alpha']));
+        expect(body.data.map((r) => r.username)).not.toContain('root');
+        expect(body.data.map((r) => r.username)).not.toContain('other');
+        expect(body.data[0].ip).toBeTruthy();
+        expect(body.data[0].login_at).toBeTruthy();
+        expect(JSON.stringify(body)).not.toMatch(/password|secret1/);
+      });
+
+      it('cannot reach another company by asking for it', async () => {
+        const { body } = await list('boss', '?size=100&branch=' + String(branchB)).expect(200);
+        expect(body.data.map((r) => r.username)).not.toContain('other');
+        expect(new Set(body.data.map((r) => r.branch_name))).toEqual(new Set(['Alpha']));
+        expect((await list('boss', '?branch=' + String(branchB) + '&q=OTH')).body.total).toBe(0);
+      });
+
+      it('cannot find another company\'s people with the search either', async () => {
+        expect((await list('boss', '?q=other')).body.total).toBe(0);
+        expect((await list('boss', '?q=staff')).body.total).toBeGreaterThan(0);
+      });
+
+      it('the superadmin still sees everyone, including their own logins and company B', async () => {
+        const { body } = await list('root', '?size=100').expect(200);
+        const names = body.data.map((r) => r.username);
+        expect(names).toContain('root');
+        expect(names).toContain('other');
+      });
+
+      it('an admin still cannot read or change the tracking switch', async () => {
+        await request(server).get('/access-logs/settings').set('authorization', 'Bearer ' + tokens.boss).expect(403);
+        await request(server).patch('/access-logs/settings').set('authorization', 'Bearer ' + tokens.boss).send({ enabled: false }).expect(403);
+      });
     });
 
     it('superadmin sees every company, newest first, with no password data', async () => {
