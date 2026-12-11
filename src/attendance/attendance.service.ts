@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { Connection, Model, Types } from 'mongoose';
 import { Attendance, AttendanceDocument } from './attendance.schema';
 import { attendanceDate } from 'src/common/time.util';
 
@@ -11,6 +11,8 @@ export class AttendanceService {
   constructor(
     @InjectModel(Attendance.name)
     private readonly model: Model<AttendanceDocument>,
+    // only the report needs it, to list people who never logged in
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   /**
@@ -101,5 +103,108 @@ export class AttendanceService {
     }
     const rows = await this.model.find(filter).select('user').lean().exec();
     return rows.map((r: any) => String(r.user));
+  }
+
+  /** Every day from `from` to `to`, both included, as "YYYY-MM-DD". */
+  static daysBetween(from: string, to: string): string[] {
+    const days: string[] = [];
+    const end = new Date(to + 'T00:00:00Z').getTime();
+    for (
+      let t = new Date(from + 'T00:00:00Z').getTime();
+      t <= end;
+      t += 24 * 60 * 60 * 1000
+    ) {
+      days.push(new Date(t).toISOString().slice(0, 10));
+    }
+    return days;
+  }
+
+  /**
+   * The attendance of every person for a range of attendance days: who was
+   * there on which day (first and last login, how many logins), and how many
+   * days they were present or absent. People who never logged in are listed
+   * too (all absent). One company, or every company when `branch` is left out.
+   */
+  async report(from: string, to: string, branch?: string) {
+    const days = AttendanceService.daysBetween(from, to);
+    const match: Record<string, any> = { date: { $gte: from, $lte: to } };
+    if (branch) match.branch = oid(branch);
+    const rows: any[] = await this.model.find(match).lean().exec();
+
+    const people = new Map<string, any>();
+    if (this.connection) {
+      const userFilter: Record<string, any> = {
+        role: { $in: ['employee', 'teamlead', 'admin'] },
+      };
+      if (branch) userFilter.branch = oid(branch);
+      const users: any[] = await this.connection
+        .model('User')
+        .find(userFilter)
+        .select('username first_name last_name role branch')
+        .lean()
+        .exec();
+      users.forEach((u) => people.set(String(u._id), u));
+      // someone who logged in but is not in the list above (another role, or
+      // moved company): still shown, because they were there
+      const missing = [...new Set(rows.map((r) => String(r.user)))].filter(
+        (id) => !people.has(id),
+      );
+      if (missing.length) {
+        const more: any[] = await this.connection
+          .model('User')
+          .find({ _id: { $in: missing.map(oid) } })
+          .select('username first_name last_name role branch')
+          .lean()
+          .exec();
+        more.forEach((u) => people.set(String(u._id), u));
+      }
+    }
+
+    const branchIds = [
+      ...new Set([...people.values()].map((u) => String(u.branch ?? ''))),
+    ].filter((id) => Types.ObjectId.isValid(id));
+    const names = new Map<string, string>();
+    if (this.connection && branchIds.length) {
+      const found: any[] = await this.connection
+        .model('Branch')
+        .find({ _id: { $in: branchIds.map(oid) } })
+        .select('name')
+        .lean()
+        .exec();
+      found.forEach((b) => names.set(String(b._id), b.name));
+    }
+
+    const byUser = new Map<string, Record<string, any>>();
+    for (const r of rows) {
+      const key = String(r.user);
+      const logins = byUser.get(key) ?? {};
+      logins[r.date] = {
+        first_login_at: r.first_login_at,
+        last_login_at: r.last_login_at,
+        login_count: r.login_count,
+      };
+      byUser.set(key, logins);
+    }
+
+    const data = [...people.values()].map((u) => {
+      const logins = byUser.get(String(u._id)) ?? {};
+      const present = Object.keys(logins).length;
+      return {
+        _id: u._id,
+        username: u.username ?? '',
+        name: [u.first_name, u.last_name].filter((x) => x).join(' '),
+        role: u.role ?? '',
+        branch_name: names.get(String(u.branch ?? '')) ?? '',
+        days_present: present,
+        days_absent: days.length - present,
+        logins,
+      };
+    });
+    data.sort(
+      (a, b) =>
+        a.branch_name.localeCompare(b.branch_name) ||
+        a.username.localeCompare(b.username),
+    );
+    return { from, to, days, data, total: data.length };
   }
 }
