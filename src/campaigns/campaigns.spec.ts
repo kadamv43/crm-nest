@@ -321,6 +321,70 @@ describeDb('/campaigns', () => {
   });
   });
 
+  describe('round done (every lead of the round has been called)', () => {
+    const start = async (leads = 6, people = 3, name = 'Done') => {
+      await fillPool(leads);
+      return (await call('adminA', 'post', '/campaigns', { name, staff: ids(staff, people), count: leads })).body._id as string;
+    };
+    const flags = async (cid: string) => {
+      const row = (await call('adminA', 'get', '/campaigns')).body.find((c: any) => c._id === cid);
+      const d = (await call('adminA', 'get', '/campaigns/' + cid)).body;
+      return { list: row.round_done, detail: d.round_done };
+    };
+    const callAll = (cid: string, status = 'RINGING') => m.UserLead.updateMany({ campaign: cid, status: 'FRESH' }, { $set: { status } });
+
+    it('a new round is not done: nobody has called yet', async () => {
+      const cid = await start();
+      expect(await flags(cid)).toEqual({ list: false, detail: false });
+    });
+
+    it('still not done while even one lead has not been called', async () => {
+      const cid = await start();
+      const leads = await m.UserLead.find({ campaign: cid }).sort({ _id: 1 });
+      await m.UserLead.updateMany({ _id: { $in: leads.slice(1).map((l: any) => l._id) } }, { $set: { status: 'RINGING' } });
+      expect(await flags(cid)).toEqual({ list: false, detail: false });
+    });
+
+    it('done once every lead has some status, whatever it is', async () => {
+      const cid = await start();
+      await callAll(cid, 'CALLBACK');
+      expect(await flags(cid)).toEqual({ list: true, detail: true });
+    });
+
+    it('goes back to not done the moment the next round starts', async () => {
+      const cid = await start();
+      await callAll(cid);
+      expect((await flags(cid)).list).toBe(true);
+      const next = await call('adminA', 'post', `/campaigns/${cid}/next-round`, {});
+      expect(next.status).toBe(201);
+      expect(await flags(cid)).toEqual({ list: false, detail: false });
+    });
+
+    it('and is done again when that round has been called too', async () => {
+      const cid = await start();
+      await callAll(cid);
+      await call('adminA', 'post', `/campaigns/${cid}/next-round`, {});
+      await callAll(cid);
+      expect(await flags(cid)).toEqual({ list: true, detail: true });
+    });
+
+    it('a closed campaign is never "done"', async () => {
+      const cid = await start();
+      await callAll(cid);
+      await call('adminA', 'post', `/campaigns/${cid}/close`);
+      expect(await flags(cid)).toEqual({ list: false, detail: false });
+    });
+
+    it('each campaign has its own answer in the list', async () => {
+      const a = await start(6, 3, 'First');
+      const b = await start(6, 3, 'Second');
+      await callAll(a);
+      const rows = (await call('adminA', 'get', '/campaigns')).body;
+      expect(rows.find((c: any) => c._id === a).round_done).toBe(true);
+      expect(rows.find((c: any) => c._id === b).round_done).toBe(false);
+    });
+  });
+
   describe('rotating', () => {
     const start = async (leads = 100, people = 10, name = 'Rot') => {
       await fillPool(leads);

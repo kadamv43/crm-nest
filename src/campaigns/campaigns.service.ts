@@ -441,6 +441,26 @@ export class CampaignsService implements OnModuleInit {
       .exec();
   }
 
+  /** For each campaign: how many of its leads are still "not called yet" (latest status FRESH). */
+  private async notCalledByCampaign(ids: any[]): Promise<Map<string, number>> {
+    if (!ids.length) return new Map();
+    const rows = await this.userLeads
+      .aggregate([
+        { $match: { campaign: { $in: ids } } },
+        { $sort: { created_at: -1, _id: -1 } },
+        {
+          $group: {
+            _id: { campaign: '$campaign', contact: '$contact' },
+            status: { $first: '$status' },
+          },
+        },
+        { $match: { status: 'FRESH' } },
+        { $group: { _id: '$_id.campaign', count: { $sum: 1 } } },
+      ])
+      .exec();
+    return new Map(rows.map((r: any) => [String(r._id), r.count]));
+  }
+
   async list(branch: string) {
     const rows = await this.campaigns
       .find({ branch: oid(branch) })
@@ -448,7 +468,8 @@ export class CampaignsService implements OnModuleInit {
       .limit(200)
       .lean()
       .exec();
-    const [makers, assignmentCounts] = await Promise.all([
+    const running = rows.filter((r: any) => r.status === 'ACTIVE').map((r: any) => r._id);
+    const [makers, assignmentCounts, notCalled] = await Promise.all([
       this.users
         .find({ _id: { $in: rows.map((r: any) => r.created_by).filter(Boolean) } })
         .select('username')
@@ -462,6 +483,7 @@ export class CampaignsService implements OnModuleInit {
             ])
             .exec()
         : Promise.resolve([]),
+      this.notCalledByCampaign(running),
     ]);
     const name = new Map(makers.map((u: any) => [String(u._id), u.username]));
     const assigned = new Map(
@@ -475,6 +497,11 @@ export class CampaignsService implements OnModuleInit {
       staff: r.staff.length,
       total_leads: r.total_leads,
       total_assignments: assigned.get(String(r._id)) ?? 0,
+      // a running campaign whose every lead of this round has been called
+      round_done:
+        r.status === 'ACTIVE' &&
+        (r.total_leads ?? 0) > 0 &&
+        (notCalled.get(String(r._id)) ?? 0) === 0,
       lead_type: r.lead_type ?? 'NORMAL',
       created_by: name.get(String(r.created_by)),
       created_at: r.created_at,
@@ -564,6 +591,9 @@ export class CampaignsService implements OnModuleInit {
       closed_at: campaign.closed_at,
       finished: Math.max(finished, doneCount),
       untouched,
+      // running, and every lead of this round has been called
+      round_done:
+        campaign.status === 'ACTIVE' && latest.length > 0 && untouched === 0,
       movable_leads: movable,
       statuses,
       can_next_round: campaign.status === 'ACTIVE' && movable > 0,
