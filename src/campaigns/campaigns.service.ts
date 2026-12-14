@@ -26,7 +26,6 @@ import {
   holderIndex,
   planRound,
   MAX_CAMPAIGN_LEADS,
-  MAX_CAMPAIGN_STAFF,
 } from './rotation.util';
 
 export interface CampaignContext {
@@ -43,6 +42,7 @@ export interface CreateCampaignInput {
   count?: any;
   move_statuses?: any;
   lead_type?: any;
+  only_logged_in?: any;
 }
 
 export type LeadType = 'NORMAL' | 'HOT';
@@ -97,6 +97,23 @@ export class CampaignsService implements OnModuleInit {
       name: `${u.first_name ?? ''} ${u.last_name ?? ''}`.trim(),
       present: here.has(String(u._id)),
     }));
+  }
+
+  /**
+   * With the "only logged in" flag on, leads may go only to staff who logged
+   * in today. The screen already offers just those people; this makes the
+   * server hold to it too.
+   */
+  private async requireLoggedIn(branch: string, staff: string[], flag: any) {
+    if (flag !== true && flag !== 'true') return;
+    const present = new Set(
+      await this.attendance.loggedInUserIds(attendanceDate(), branch),
+    );
+    if (staff.some((id) => !present.has(id))) {
+      throw new BadRequestException(
+        'Only staff who logged in today can be chosen. Take out the others or switch the option off',
+      );
+    }
   }
 
   private cleanName(name: any): string {
@@ -164,9 +181,6 @@ export class CampaignsService implements OnModuleInit {
           ? 'Choose at least one staff member for this round'
           : `Choose at least ${minimum} staff to rotate between`,
       );
-    }
-    if (ids.length > MAX_CAMPAIGN_STAFF) {
-      throw new BadRequestException(`At most ${MAX_CAMPAIGN_STAFF} staff per campaign`);
     }
     const found = await this.users.countDocuments({
       _id: { $in: ids.map(oid) },
@@ -299,6 +313,7 @@ export class CampaignsService implements OnModuleInit {
   async create(ctx: CampaignContext, input: CreateCampaignInput) {
     const name = this.cleanName(input?.name);
     const staff = await this.cleanStaff(ctx.branch, input?.staff);
+    await this.requireLoggedIn(ctx.branch, staff, input?.only_logged_in);
     const leadType = this.cleanLeadType(input?.lead_type);
 
     let campaign: any;
@@ -426,6 +441,26 @@ export class CampaignsService implements OnModuleInit {
       .exec();
   }
 
+  /** For each campaign: how many of its leads are still "not called yet" (latest status FRESH). */
+  private async notCalledByCampaign(ids: any[]): Promise<Map<string, number>> {
+    if (!ids.length) return new Map();
+    const rows = await this.userLeads
+      .aggregate([
+        { $match: { campaign: { $in: ids } } },
+        { $sort: { created_at: -1, _id: -1 } },
+        {
+          $group: {
+            _id: { campaign: '$campaign', contact: '$contact' },
+            status: { $first: '$status' },
+          },
+        },
+        { $match: { status: 'FRESH' } },
+        { $group: { _id: '$_id.campaign', count: { $sum: 1 } } },
+      ])
+      .exec();
+    return new Map(rows.map((r: any) => [String(r._id), r.count]));
+  }
+
   async list(branch: string) {
     const rows = await this.campaigns
       .find({ branch: oid(branch) })
@@ -433,7 +468,8 @@ export class CampaignsService implements OnModuleInit {
       .limit(200)
       .lean()
       .exec();
-    const [makers, assignmentCounts] = await Promise.all([
+    const running = rows.filter((r: any) => r.status === 'ACTIVE').map((r: any) => r._id);
+    const [makers, assignmentCounts, notCalled] = await Promise.all([
       this.users
         .find({ _id: { $in: rows.map((r: any) => r.created_by).filter(Boolean) } })
         .select('username')
@@ -447,6 +483,7 @@ export class CampaignsService implements OnModuleInit {
             ])
             .exec()
         : Promise.resolve([]),
+      this.notCalledByCampaign(running),
     ]);
     const name = new Map(makers.map((u: any) => [String(u._id), u.username]));
     const assigned = new Map(
@@ -460,6 +497,11 @@ export class CampaignsService implements OnModuleInit {
       staff: r.staff.length,
       total_leads: r.total_leads,
       total_assignments: assigned.get(String(r._id)) ?? 0,
+      // a running campaign whose every lead of this round has been called
+      round_done:
+        r.status === 'ACTIVE' &&
+        (r.total_leads ?? 0) > 0 &&
+        (notCalled.get(String(r._id)) ?? 0) === 0,
       lead_type: r.lead_type ?? 'NORMAL',
       created_by: name.get(String(r.created_by)),
       created_at: r.created_at,
@@ -549,6 +591,9 @@ export class CampaignsService implements OnModuleInit {
       closed_at: campaign.closed_at,
       finished: Math.max(finished, doneCount),
       untouched,
+      // running, and every lead of this round has been called
+      round_done:
+        campaign.status === 'ACTIVE' && latest.length > 0 && untouched === 0,
       movable_leads: movable,
       statuses,
       can_next_round: campaign.status === 'ACTIVE' && movable > 0,

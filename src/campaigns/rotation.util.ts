@@ -22,7 +22,6 @@ export const DEFAULT_MOVE_STATUSES = CAMPAIGN_STATUSES.filter(
 );
 
 export const MAX_CAMPAIGN_LEADS = 10000;
-export const MAX_CAMPAIGN_STAFF = 50;
 
 /** Batch of the n-th lead (0-based): batches differ in size by at most one. */
 export const batchOf = (index: number, staffCount: number) => index % staffCount;

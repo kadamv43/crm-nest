@@ -233,7 +233,6 @@ describeDb('/campaigns', () => {
         ['not an id', { name: 'n', staff: ['abc', ids(staff)[0]], count: 2 }],
         ['another company\'s staff', { name: 'n', staff: [ids(staff)[0], String(other[0]._id)], count: 2 }],
         ['a team lead', { name: 'n', staff: [ids(staff)[0], String(tl._id)], count: 2 }],
-        ['too many staff', { name: 'n', staff: [...ids(staff), ...ids(await makeStaff(45, A, 'z'))], count: 2 }],
         ['neither leads nor count', { name: 'n', staff: ids(staff, 2) }],
         ['both leads and count', { name: 'n', staff: ids(staff, 2), count: 2, lead_ids: ids(pool, 2) }],
         ['count zero', { name: 'n', staff: ids(staff, 2), count: 0 }],
@@ -306,11 +305,83 @@ describeDb('/campaigns', () => {
       expect(res.body.filter((s: any) => !s.present)).toHaveLength(2);
     });
 
+    it('there is no limit on how many staff a campaign has', async () => {
+      const many = await makeStaff(240, A, 'many');
+      await fillPool(300);
+      const res = await call('adminA', 'post', '/campaigns', { name: 'Everyone', staff: ids(many), count: 300 });
+      expect(res.status).toBe(201);
+      expect(await m.UserLead.countDocuments({ campaign: res.body._id })).toBe(300);
+    });
+
     it('still only staff of this company', async () => {
       await fillPool(4);
       const other = await makeStaff(1, B, 'other', false);
       const res = await call('adminA', 'post', '/campaigns', { name: 'Mixed', staff: [String(staff[0]._id), String(other[0]._id)], count: 4 });
       expect(res.status).toBe(400);
+  });
+  });
+
+  describe('round done (every lead of the round has been called)', () => {
+    const start = async (leads = 6, people = 3, name = 'Done') => {
+      await fillPool(leads);
+      return (await call('adminA', 'post', '/campaigns', { name, staff: ids(staff, people), count: leads })).body._id as string;
+    };
+    const flags = async (cid: string) => {
+      const row = (await call('adminA', 'get', '/campaigns')).body.find((c: any) => c._id === cid);
+      const d = (await call('adminA', 'get', '/campaigns/' + cid)).body;
+      return { list: row.round_done, detail: d.round_done };
+    };
+    const callAll = (cid: string, status = 'RINGING') => m.UserLead.updateMany({ campaign: cid, status: 'FRESH' }, { $set: { status } });
+
+    it('a new round is not done: nobody has called yet', async () => {
+      const cid = await start();
+      expect(await flags(cid)).toEqual({ list: false, detail: false });
+    });
+
+    it('still not done while even one lead has not been called', async () => {
+      const cid = await start();
+      const leads = await m.UserLead.find({ campaign: cid }).sort({ _id: 1 });
+      await m.UserLead.updateMany({ _id: { $in: leads.slice(1).map((l: any) => l._id) } }, { $set: { status: 'RINGING' } });
+      expect(await flags(cid)).toEqual({ list: false, detail: false });
+    });
+
+    it('done once every lead has some status, whatever it is', async () => {
+      const cid = await start();
+      await callAll(cid, 'CALLBACK');
+      expect(await flags(cid)).toEqual({ list: true, detail: true });
+    });
+
+    it('goes back to not done the moment the next round starts', async () => {
+      const cid = await start();
+      await callAll(cid);
+      expect((await flags(cid)).list).toBe(true);
+      const next = await call('adminA', 'post', `/campaigns/${cid}/next-round`, {});
+      expect(next.status).toBe(201);
+      expect(await flags(cid)).toEqual({ list: false, detail: false });
+    });
+
+    it('and is done again when that round has been called too', async () => {
+      const cid = await start();
+      await callAll(cid);
+      await call('adminA', 'post', `/campaigns/${cid}/next-round`, {});
+      await callAll(cid);
+      expect(await flags(cid)).toEqual({ list: true, detail: true });
+    });
+
+    it('a closed campaign is never "done"', async () => {
+      const cid = await start();
+      await callAll(cid);
+      await call('adminA', 'post', `/campaigns/${cid}/close`);
+      expect(await flags(cid)).toEqual({ list: false, detail: false });
+    });
+
+    it('each campaign has its own answer in the list', async () => {
+      const a = await start(6, 3, 'First');
+      const b = await start(6, 3, 'Second');
+      await callAll(a);
+      const rows = (await call('adminA', 'get', '/campaigns')).body;
+      expect(rows.find((c: any) => c._id === a).round_done).toBe(true);
+      expect(rows.find((c: any) => c._id === b).round_done).toBe(false);
     });
   });
 
@@ -357,6 +428,48 @@ describeDb('/campaigns', () => {
       // an 11th round does not exist
       const extra = await next(cid);
       expect(extra.status).toBe(409);
+    });
+
+    describe('only logged in flag', () => {
+      it('on, everyone logged in today: starts and leads go to them', async () => {
+        await fillPool(6);
+        const res = await call('adminA', 'post', '/campaigns', { name: 'Here', staff: staff.slice(0, 3).map((u) => String(u._id)), count: 6, only_logged_in: true });
+        expect(res.status).toBe(201);
+        expect(await m.UserLead.countDocuments({ campaign: res.body._id })).toBe(6);
+      });
+
+      it('on, someone chosen is not logged in: refused and nothing is taken from the pool', async () => {
+        await fillPool(6);
+        const away = await makeStaff(1, A, 'away', false);
+        const before = await m.UserLead.countDocuments({});
+        const res = await call('adminA', 'post', '/campaigns', { name: 'Mixed2', staff: [String(staff[0]._id), String(away[0]._id)], count: 6, only_logged_in: true });
+        expect(res.status).toBe(400);
+        expect(res.body.message).toContain('logged in today');
+        expect(await m.UserLead.countDocuments({})).toBe(before);
+        expect(await m.Campaign.countDocuments({ name: 'Mixed2' })).toBe(0);
+      });
+
+      it('the word "true" (as sent with an Excel file) counts too', async () => {
+        await fillPool(4);
+        const away = await makeStaff(1, A, 'away', false);
+        const res = await call('adminA', 'post', '/campaigns', { name: 'Str', staff: [String(staff[0]._id), String(away[0]._id)], count: 4, only_logged_in: 'true' });
+        expect(res.status).toBe(400);
+      });
+
+      it.each([false, undefined, 'false', 0])('%p: not applied, anyone can be chosen', async (flag) => {
+        await fillPool(4);
+        const away = await makeStaff(1, A, 'away', false);
+        const res = await call('adminA', 'post', '/campaigns', { name: 'Free' + String(flag), staff: [String(staff[0]._id), String(away[0]._id)], count: 4, only_logged_in: flag });
+        expect(res.status).toBe(201);
+      });
+
+      it('on, someone who logged in only yesterday is refused', async () => {
+        await fillPool(4);
+        const old = await makeStaff(1, A, 'old', false);
+        await m.Attendance.create({ user: old[0]._id, branch: A, date: '2000-01-01', first_login_at: new Date(), last_login_at: new Date(), login_count: 1 });
+        const res = await call('adminA', 'post', '/campaigns', { name: 'Old', staff: [String(staff[0]._id), String(old[0]._id)], count: 4, only_logged_in: true });
+        expect(res.status).toBe(400);
+      });
     });
 
     it('moves exactly one step along: staff 1\'s leads go to staff 2', async () => {
@@ -1065,7 +1178,6 @@ describeDb('/campaigns', () => {
         ['not an id', ['abc']],
         ['another company', [String(other[0]._id)]],
         ['a team lead', [String(tl._id)]],
-        ['too many', [...ids(staff), ...ids(await makeStaff(45, A, 'z'))]],
       ];
       for (const [label, value] of bad) {
         const res = await next(cid, { staff: value });
@@ -1270,14 +1382,14 @@ describeDb('/campaigns', () => {
       expect([...one.assign.entries()]).toEqual([...two.assign.entries()]);
     });
 
-    it('the biggest campaign (10,000 leads, 50 people) is planned in a moment', () => {
-      const staffIds = Array.from({ length: 50 }, (_, i) => 's' + i);
-      const leads = Array.from({ length: 10000 }, (_, i) => lead('l' + i, i % 50, [staffIds[i % 50]]));
+    it('the biggest campaign (10,000 leads, 200 people) is planned in a moment', () => {
+      const staffIds = Array.from({ length: 200 }, (_, i) => 's' + i);
+      const leads = Array.from({ length: 10000 }, (_, i) => lead('l' + i, i % 200, [staffIds[i % 200]]));
       const started = Date.now();
       const plan = planRound(leads, staffIds, 2);
       expect(Date.now() - started).toBeLessThan(3000);
       expect(plan.unplaced).toEqual([]);
-      expect(new Set(Object.values(counts(plan))).size).toBe(1); // 200 each
+      expect(new Set(Object.values(counts(plan))).size).toBe(1); // 50 each
       // and with a third of the people away
       const some = staffIds.filter((_, i) => i % 3 !== 0);
       const started2 = Date.now();

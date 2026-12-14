@@ -34,6 +34,7 @@ import { AttendanceModule } from './attendance/attendance.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ReportMailModule } from './report-mail/report-mail.module';
 import { CampaignsModule } from './campaigns/campaigns.module';
+import { AccessLogsModule } from './access-logs/access-logs.module';
 
 @Module({
   imports: [
@@ -67,6 +68,7 @@ import { CampaignsModule } from './campaigns/campaigns.module';
     AttendanceModule,
     ReportMailModule,
     CampaignsModule,
+    AccessLogsModule,
   ],
   controllers: [AppController, UploadsController],
   providers: [AppService, PdfService, FileUploadService],
