@@ -645,7 +645,7 @@ export class CampaignsService implements OnModuleInit {
   async nextRound(
     id: string,
     ctx: CampaignContext,
-    input: { staff?: any; move_statuses?: any } = {},
+    input: { staff?: any; move_statuses?: any; only_logged_in?: any } = {},
   ) {
     const campaign = await this.load(id, ctx.branch);
     if (campaign.status !== 'ACTIVE') {
@@ -667,6 +667,7 @@ export class CampaignsService implements OnModuleInit {
     } else {
       chosen = await this.cleanStaff(ctx.branch, input.staff, 1);
     }
+    await this.requireLoggedIn(ctx.branch, chosen, input?.only_logged_in);
     const statuses = this.cleanMoveStatuses(input?.move_statuses, this.lastStatuses(campaign));
 
     // only one click can win the move from round r to r+1

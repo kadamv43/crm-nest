@@ -385,6 +385,39 @@ describeDb('/campaigns', () => {
     });
   });
 
+    describe('only logged in flag in the next round', () => {
+      const start2 = async () => {
+        await fillPool(8);
+        const cid = (await call('adminA', 'post', '/campaigns', { name: 'Rnd', staff: ids(staff, 3), count: 8 })).body._id as string;
+        await workEverything(cid);
+        return cid;
+      };
+      const next2 = (cid: string, body: any) => call('adminA', 'post', `/campaigns/${cid}/next-round`, body);
+
+      it('on, someone chosen is not logged in: refused, and the round does not move', async () => {
+        const cid = await start2();
+        const away = await makeStaff(1, A, 'away', false);
+        const res = await next2(cid, { staff: [String(staff[0]._id), String(away[0]._id)], only_logged_in: true });
+        expect(res.status).toBe(400);
+        expect(res.body.message).toContain('logged in today');
+        expect((await call('adminA', 'get', '/campaigns/' + cid)).body.round).toBe(1);
+      });
+
+      it('on, everyone chosen logged in today: the round starts', async () => {
+        const cid = await start2();
+        const res = await next2(cid, { staff: ids(staff, 3), only_logged_in: true });
+        expect(res.status).toBe(201);
+        expect(res.body.round).toBe(2);
+      });
+
+      it.each([false, undefined, 'false', 0])('%p: not applied, someone away can be chosen', async (flag) => {
+        const cid = await start2();
+        const away = await makeStaff(1, A, 'away', false);
+        const res = await next2(cid, { staff: [String(staff[0]._id), String(staff[1]._id), String(away[0]._id)], only_logged_in: flag });
+        expect(res.status).toBe(201);
+      });
+    });
+
   describe('rotating', () => {
     const start = async (leads = 100, people = 10, name = 'Rot') => {
       await fillPool(leads);

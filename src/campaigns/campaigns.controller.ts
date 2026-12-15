@@ -119,6 +119,7 @@ export class CampaignsController {
     return this.service.nextRound(id, this.ctx(req, company), {
       staff: body?.staff,
       move_statuses: body?.move_statuses,
+      only_logged_in: body?.only_logged_in,
     });
   }
 
